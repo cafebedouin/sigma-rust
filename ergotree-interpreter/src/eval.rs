@@ -18,6 +18,7 @@ use ergotree_ir::types::stype_param::STypeVar;
 use hashbrown::HashMap;
 
 use self::env::Env;
+use self::error::ExtResultEvalError;
 use ergotree_ir::chain::context::Context;
 
 /// Environment for
@@ -320,29 +321,35 @@ pub fn reduce_to_crypto(tree: &ErgoTree, ctx: &Context) -> Result<ReductionResul
         cost_before: u64,
     ) -> Result<ReductionResult, EvalError> {
         let mut env_mut = Env::empty();
-        expr.eval(&mut env_mut, ctx)
-            .and_then(|v| -> Result<ReductionResult, EvalError> {
-                let cost = (ctx.jit_cost_value() - cost_before) / 10; // convert JitCost to block cost
-                match v {
-                    Value::Boolean(b) => Ok(ReductionResult {
-                        sigma_prop: SigmaBoolean::TrivialProp(b),
-                        cost,
-                        diag: ReductionDiagnosticInfo {
-                            env: env_mut.to_static(),
-                            pretty_printed_expr: None,
-                        },
-                    }),
-                    Value::SigmaProp(sp) => Ok(ReductionResult {
-                        sigma_prop: sp.value().clone(),
-                        cost,
-                        diag: ReductionDiagnosticInfo {
-                            env: env_mut.to_static(),
-                            pretty_printed_expr: None,
-                        },
-                    }),
-                    _ => Err(EvalError::InvalidResultType),
-                }
-            })
+        // The root block keeps its bindings in `env_mut` for the diagnostic info; every
+        // nested block restores the environment it was given (`block::eval_keeping_env`).
+        let eval_res = match expr {
+            Expr::BlockValue(bv) => block::eval_keeping_env(bv.expr(), &mut env_mut, ctx)
+                .enrich_err(expr.span(), &env_mut),
+            _ => expr.eval(&mut env_mut, ctx),
+        };
+        eval_res.and_then(|v| -> Result<ReductionResult, EvalError> {
+            let cost = (ctx.jit_cost_value() - cost_before) / 10; // convert JitCost to block cost
+            match v {
+                Value::Boolean(b) => Ok(ReductionResult {
+                    sigma_prop: SigmaBoolean::TrivialProp(b),
+                    cost,
+                    diag: ReductionDiagnosticInfo {
+                        env: env_mut.to_static(),
+                        pretty_printed_expr: None,
+                    },
+                }),
+                Value::SigmaProp(sp) => Ok(ReductionResult {
+                    sigma_prop: sp.value().clone(),
+                    cost,
+                    diag: ReductionDiagnosticInfo {
+                        env: env_mut.to_static(),
+                        pretty_printed_expr: None,
+                    },
+                }),
+                _ => Err(EvalError::InvalidResultType),
+            }
+        })
     }
 
     // Snapshot the caller's accumulator so the per-call cost returned in

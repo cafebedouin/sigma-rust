@@ -107,7 +107,6 @@ mod tests {
         use sigma_test_util::force_any_val;
 
         use crate::eval::env::Env;
-        use crate::eval::Evaluable;
 
         fn int_to_int() -> SType {
             SType::SFunc(SFunc::new(vec![SType::SInt], SType::SInt).into())
@@ -158,10 +157,10 @@ mod tests {
         }
 
         /// `{ val f1 = (x: Int) => x; val f2 = (x: Int) => f1(x); val f3 = (x: Int) => f2(x);
-        /// val v = 1; true }`, evaluated into an environment the test reads afterwards: a top-level
-        /// block keeps its `ValDef`s
+        /// val v = 1; true }`, evaluated as a tree's root block into an environment the test reads
+        /// afterwards: the root block keeps its `ValDef`s
         fn eval_into_env<'ctx>(ctx: &Context<'ctx>) -> Env<'ctx> {
-            let block: Expr = BlockValue {
+            let block = BlockValue {
                 items: vec![
                     val(1, lambda(10, int(10))),
                     val(2, lambda(11, call(1, 11))),
@@ -169,10 +168,12 @@ mod tests {
                     val(4, 1i32.into()),
                 ],
                 result: Box::new(true.into()),
-            }
-            .into();
+            };
             let mut env = Env::empty();
-            assert_eq!(block.eval(&mut env, ctx).unwrap(), Value::Boolean(true));
+            assert_eq!(
+                crate::eval::block::eval_keeping_env(&block, &mut env, ctx).unwrap(),
+                Value::Boolean(true)
+            );
             env
         }
 
